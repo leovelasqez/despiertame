@@ -1,4 +1,4 @@
-# Xcode (el proyecto se genera con XcodeGen en CI)
+# Xcode (el proyecto se genera con XcodeGen)
 *.xcodeproj
 *.xcworkspace
 xcuserdata/
@@ -8,7 +8,6 @@ build/
 *.ipa
 *.dSYM.zip
 *.dSYM
-Payload/
 
 # Swift Package Manager
 .build/
