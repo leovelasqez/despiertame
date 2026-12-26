@@ -94,14 +94,19 @@ enum AlarmEvaluator {
         return raw - accuracyCredit - lookahead
     }
 
+    /// Si esa posición basta para que la alarma suene. Es el criterio del disparo y también
+    /// el de los avisos previos a encenderla, para que coincidan siempre.
+    static func isWithinTriggerRange(of alarm: Alarm, from location: CLLocation) -> Bool {
+        effectiveDistance(from: location, to: alarm) <= alarm.radiusMeters
+    }
+
     /// Evalúa todas las alarmas armadas frente a una ubicación.
     static func evaluate(alarms: [Alarm], location: CLLocation, now: Date = Date()) -> [AlarmEvent] {
         guard isUsable(location, now: now) else { return [] }
         var events: [AlarmEvent] = []
         for alarm in alarms where alarm.isArmed {
             let raw = alarm.distance(from: location)
-            let effective = effectiveDistance(from: location, to: alarm)
-            if effective <= alarm.radiusMeters {
+            if isWithinTriggerRange(of: alarm, from: location) {
                 events.append(.trigger(alarmID: alarm.id, distance: raw))
             } else if alarm.preAlertEnabled, !alarm.preAlertFired, raw <= alarm.preAlertDistanceMeters {
                 events.append(.preAlert(alarmID: alarm.id, distance: raw))

@@ -237,7 +237,7 @@ struct AlarmEditorView: View {
             }
             if let coordinate, let current = engine.currentLocation {
                 let distance = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude).distance(from: current)
-                if distance <= radius {
+                if engine.wouldRingNow(Alarm(name: name, coordinate: coordinate, radiusMeters: radius)) {
                     Label("Ya estás dentro del radio: la alarma sonaría de inmediato.", systemImage: "exclamationmark.triangle")
                         .font(.footnote)
                         .foregroundStyle(.orange)
@@ -322,12 +322,9 @@ struct AlarmEditorView: View {
 
     private func attemptSave() {
         guard let coordinate else { return }
-        if armNow, let current = engine.currentLocation {
-            let distance = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude).distance(from: current)
-            if distance <= radius {
-                showingInsideRadiusAlert = true
-                return
-            }
+        if armNow, engine.wouldRingNow(Alarm(name: name, coordinate: coordinate, radiusMeters: radius)) {
+            showingInsideRadiusAlert = true
+            return
         }
         save()
     }

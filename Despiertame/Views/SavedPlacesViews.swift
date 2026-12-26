@@ -9,6 +9,7 @@ struct FavoritesView: View {
     @State private var renaming: SavedPlace?
     @State private var renameText = ""
     @State private var confirmClearHistory = false
+    @State private var alarmToConfirm: Alarm?
 
     var body: some View {
         List {
@@ -100,6 +101,7 @@ struct FavoritesView: View {
                 store.clearHistory()
             }
         }
+        .insideRadiusAlert(for: $alarmToConfirm) { engine.save($0, armNow: true) }
     }
 
     private func activateAlarm(at place: SavedPlace) {
@@ -108,7 +110,11 @@ struct FavoritesView: View {
             coordinate: place.coordinate,
             radiusMeters: place.radiusMeters
         )
-        engine.save(alarm, armNow: true)
+        if engine.wouldRingNow(alarm) {
+            alarmToConfirm = alarm
+        } else {
+            engine.save(alarm, armNow: true)
+        }
     }
 }
 
@@ -119,19 +125,19 @@ struct SavedPlaceRow: View {
     let onActivate: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
+        AdaptiveRow {
             Image(systemName: icon)
                 .foregroundStyle(color)
-                .frame(width: 24)
+                .frame(minWidth: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(place.name)
-                    .lineLimit(1)
+                    .adaptiveLineLimit(1)
                 Text(place.subtitle.isEmpty ? "Radio \(DistanceFormat.string(place.radiusMeters))" : "\(place.subtitle) · Radio \(DistanceFormat.string(place.radiusMeters))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .adaptiveLineLimit(1)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button("Activar", action: onActivate)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
@@ -180,18 +186,18 @@ struct SavedPlacePickerView: View {
             onSelect(place)
             dismiss()
         } label: {
-            HStack(spacing: 12) {
+            AdaptiveRow {
                 Image(systemName: icon)
                     .foregroundStyle(color)
-                    .frame(width: 24)
+                    .frame(minWidth: 24)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(place.name)
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .adaptiveLineLimit(1)
                     Text(place.subtitle.isEmpty ? "Radio \(DistanceFormat.string(place.radiusMeters))" : place.subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .adaptiveLineLimit(1)
                 }
             }
         }
