@@ -16,14 +16,14 @@ struct MonitoringStatusCard: View {
             }
 
             if let nearest = engine.nearestOnAlarm {
-                HStack(alignment: .firstTextBaseline) {
+                AdaptiveRow(alignment: .firstTextBaseline, spacing: 8) {
                     Text(DistanceFormat.string(nearest.distance))
                         .font(.system(size: 34, weight: .bold, design: .rounded))
                         .monospacedDigit()
                     Text("hasta \(nearest.alarm.name)")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .adaptiveLineLimit(1)
                 }
             } else {
                 Text("Esperando la primera posición GPS…")
@@ -31,7 +31,7 @@ struct MonitoringStatusCard: View {
                     .foregroundStyle(.secondary)
             }
 
-            HStack(spacing: 14) {
+            AdaptiveRow(spacing: 14) {
                 if let location = engine.currentLocation {
                     Label(DistanceFormat.accuracy(location.horizontalAccuracy), systemImage: "scope")
                     if location.speed >= 0.5 {
@@ -42,6 +42,7 @@ struct MonitoringStatusCard: View {
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
 
             if engine.gpsSignalLost {
                 warning("Sin señal GPS desde hace más de 2 minutos. La alarma podría retrasarse.", icon: "antenna.radiowaves.left.and.right.slash")
@@ -69,6 +70,58 @@ struct MonitoringStatusCard: View {
         Label(text, systemImage: icon)
             .font(.footnote)
             .foregroundStyle(.orange)
+    }
+}
+
+/// Fila horizontal que se apila en vertical con los tamaños de texto de accesibilidad,
+/// para que los nombres de los destinos se lean enteros.
+struct AdaptiveRow<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var alignment: VerticalAlignment = .center
+    var spacing: CGFloat = 12
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: alignment, spacing: spacing))
+        layout { content }
+    }
+}
+
+/// Limita las líneas solo con los tamaños de texto normales.
+private struct AdaptiveLineLimit: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let limit: Int
+
+    func body(content: Content) -> some View {
+        content
+            .lineLimit(typeSize.isAccessibilitySize ? nil : limit)
+            .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
+    }
+}
+
+extension View {
+    func adaptiveLineLimit(_ limit: Int) -> some View {
+        modifier(AdaptiveLineLimit(limit: limit))
+    }
+
+    /// Pide confirmación antes de encender una alarma que sonaría de inmediato.
+    func insideRadiusAlert(for alarm: Binding<Alarm?>, onConfirm: @escaping (Alarm) -> Void) -> some View {
+        alert(
+            "Ya estás dentro del radio",
+            isPresented: Binding(
+                get: { alarm.wrappedValue != nil },
+                set: { if !$0 { alarm.wrappedValue = nil } }
+            ),
+            presenting: alarm.wrappedValue
+        ) { pending in
+            Button("Encender de todos modos") { onConfirm(pending) }
+            Button("Cancelar", role: .cancel) {}
+        } message: { pending in
+            Text("Tu posición actual está dentro del radio de \(pending.name), así que la alarma sonaría de inmediato.")
+        }
     }
 }
 

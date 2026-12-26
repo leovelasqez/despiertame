@@ -118,19 +118,19 @@ struct PlaceSearchView: View {
 
     private func placeRow(name: String, subtitle: String, icon: String, color: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            AdaptiveRow {
                 Image(systemName: icon)
                     .foregroundStyle(color)
-                    .frame(width: 24)
+                    .frame(minWidth: 24)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name)
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .adaptiveLineLimit(1)
                     if !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                            .adaptiveLineLimit(2)
                     }
                 }
             }

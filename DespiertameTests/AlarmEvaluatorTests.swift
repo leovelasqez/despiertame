@@ -125,6 +125,27 @@ final class AlarmEvaluatorTests: XCTestCase {
         XCTAssertTrue(events.isEmpty)
     }
 
+    // MARK: - Aviso antes de encender
+
+    func testTriggerRangeMatchesWhatWouldRing() {
+        // 580 m reales: fuera del radio de 500, pero la precisión y la velocidad lo adelantan.
+        let cases: [(north: Double, accuracy: Double, speed: Double, inside: Bool)] = [
+            (300, 10, 0, true),
+            (580, 10, 0, false),
+            (580, 100, 0, true),
+            (580, 10, 20, true),
+            (5_000, 10, 20, false)
+        ]
+        for c in cases {
+            let loc = location(northMeters: c.north, accuracy: c.accuracy, speed: c.speed)
+            let off = alarm(radius: 500, status: .inactive)
+            XCTAssertEqual(AlarmEvaluator.isWithinTriggerRange(of: off, from: loc), c.inside, "\(c)")
+            // El aviso debe coincidir con lo que pasa al encenderla.
+            let rings = !AlarmEvaluator.evaluate(alarms: [alarm(radius: 500)], location: loc).isEmpty
+            XCTAssertEqual(rings, c.inside, "\(c)")
+        }
+    }
+
     // MARK: - Lecturas no utilizables
 
     func testIgnoresVeryImpreciseLocation() {
