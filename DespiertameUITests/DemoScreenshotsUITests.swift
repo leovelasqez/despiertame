@@ -1,8 +1,8 @@
 import XCTest
 
-/// Recorrido automático por la app en modo demostración para generar capturas de pantalla
-/// (y, desde CI, un vídeo). Las capturas se guardan en `SCREENSHOT_DIR` o, por defecto,
-/// en /tmp/despiertame-screenshots del Mac que ejecuta el simulador.
+/// Recorrido automático por la app en modo demostración para generar capturas de pantalla.
+/// Las capturas se guardan en `SCREENSHOT_DIR` o, por defecto, en
+/// /tmp/despiertame-screenshots del Mac que ejecuta el simulador.
 final class DemoScreenshotsUITests: XCTestCase {
     private var outputDir: URL!
 

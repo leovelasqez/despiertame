@@ -1,5 +1,5 @@
 # Definición del proyecto Xcode para XcodeGen.
-# En CI se ejecuta `xcodegen generate` para producir Despiertame.xcodeproj.
+# `xcodegen generate` produce Despiertame.xcodeproj.
 name: Despiertame
 
 options:
@@ -22,13 +22,10 @@ settings:
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
     SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: "NO"
     ENABLE_USER_SCRIPT_SANDBOXING: "YES"
-    # Sin firma: el .ipa se firma después con AltStore / SideStore.
-    CODE_SIGN_STYLE: Manual
-    CODE_SIGN_IDENTITY: ""
-    CODE_SIGNING_REQUIRED: "NO"
-    CODE_SIGNING_ALLOWED: "NO"
+    # Xcode firma la app. Pon aquí tu Team ID para no tener que elegir el equipo
+    # en Xcode cada vez que se regenera el proyecto.
+    CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: ""
-    PROVISIONING_PROFILE_SPECIFIER: ""
   configs:
     Debug:
       SWIFT_OPTIMIZATION_LEVEL: "-Onone"
