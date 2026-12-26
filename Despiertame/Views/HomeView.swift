@@ -150,28 +150,30 @@ struct AlarmRow: View {
     let alarm: Alarm
     let onEdit: () -> Void
 
+    @State private var alarmToConfirm: Alarm?
+
     var body: some View {
-        HStack(spacing: 12) {
+        AdaptiveRow {
             Button(action: onEdit) {
-                HStack(spacing: 12) {
+                AdaptiveRow {
                     Image(systemName: iconName)
                         .font(.title3)
                         .foregroundStyle(iconColor)
-                        .frame(width: 28)
+                        .frame(minWidth: 28)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(alarm.name)
                             .font(.headline)
-                            .lineLimit(1)
+                            .adaptiveLineLimit(1)
                         Text(statusText)
                             .font(.subheadline)
                             .foregroundStyle(alarm.isRinging ? .red : .secondary)
-                            .lineLimit(1)
+                            .adaptiveLineLimit(1)
                         Text(detailText)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .adaptiveLineLimit(1)
                     }
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentShape(Rectangle())
             }
@@ -179,11 +181,18 @@ struct AlarmRow: View {
 
             Toggle("Encendida", isOn: Binding(
                 get: { alarm.isOn },
-                set: { _ in engine.toggle(alarm) }
+                set: { isOn in
+                    if isOn, engine.wouldRingNow(alarm) {
+                        alarmToConfirm = alarm
+                    } else {
+                        engine.toggle(alarm)
+                    }
+                }
             ))
             .labelsHidden()
         }
         .padding(.vertical, 4)
+        .insideRadiusAlert(for: $alarmToConfirm) { engine.arm($0) }
     }
 
     private var iconName: String {

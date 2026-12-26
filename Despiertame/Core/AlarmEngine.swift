@@ -164,6 +164,12 @@ final class AlarmEngine {
         return alarm.distance(from: currentLocation)
     }
 
+    /// Si la alarma sonaría nada más encenderla, por estar ya en el destino.
+    func wouldRingNow(_ alarm: Alarm) -> Bool {
+        guard let currentLocation else { return false }
+        return AlarmEvaluator.isWithinTriggerRange(of: alarm, from: currentLocation)
+    }
+
     /// Alarma encendida más cercana.
     var nearestOnAlarm: (alarm: Alarm, distance: CLLocationDistance)? {
         guard let currentLocation else { return nil }
