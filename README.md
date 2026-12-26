@@ -6,8 +6,7 @@ un radio, y la alarma suena aunque el iPhone esté bloqueado o con el interrupto
 
 - Sin servidores ni cuentas: todo se guarda en el iPhone.
 - Sin dependencias externas: solo frameworks de Apple (CoreLocation, MapKit, AVFoundation, UserNotifications).
-- Se compila en GitHub Actions (runners macOS) y se instala desde Windows con AltStore o SideStore.
-  No hace falta Mac ni cuenta Apple Developer de pago.
+- Se compila e instala desde Xcode en un Mac. No hace falta cuenta Apple Developer de pago.
 
 ## Funcionalidades
 
@@ -28,19 +27,36 @@ un radio, y la alarma suena aunque el iPhone esté bloqueado o con el interrupto
 
 ## Instalar en tu iPhone
 
-Cada push a `main` publica un `.ipa` sin firmar en
-[Releases](../../releases/latest). Guía completa paso a paso, para Windows y sin Mac:
-**[docs/INSTALACION.md](docs/INSTALACION.md)**.
+Necesitas un Mac con Xcode y un Apple ID (sirve el gratuito).
 
-Resumen: instalas AltServer en Windows, AltStore en el iPhone, descargas el `.ipa` de la
-última release y lo abres con AltStore, que lo firma con tu Apple ID gratuito. La firma caduca
-cada 7 días y AltStore la renueva cuando el iPhone y el PC están en la misma red Wi‑Fi.
+1. Genera y abre el proyecto (ver [Desarrollo](#desarrollo)).
+2. En Xcode, añade tu Apple ID en **Settings → Accounts** y elige tu equipo en el target
+   *Despiertame* → **Signing & Capabilities**.
+3. Conecta el iPhone por USB, toca **Confiar** y activa **Ajustes → Privacidad y seguridad →
+   Modo de desarrollador**.
+4. Elige tu iPhone como destino y pulsa **Run** (⌘R). Si al abrirla dice "desarrollador no
+   confiable": **Ajustes → General → VPN y gestión de dispositivos** → tu Apple ID → **Confiar**.
 
-## Verla sin instalarla
+Al crear la primera alarma, acepta estos permisos:
 
-Cada release incluye también capturas, un vídeo del recorrido por la app y una compilación
-para el simulador de iOS que puedes ejecutar en el navegador con Appetize.io.
-Guía: **[docs/DEMO.md](docs/DEMO.md)**.
+- **Ubicación**: "Permitir mientras se usa la app", con **"Ubicación precisa"** activada. Cuando
+  iOS pregunte después si quieres cambiar a **"Siempre"**, acéptalo: permite relanzar la app si
+  el sistema la cerrara.
+- **Notificaciones**: son el respaldo visible en la pantalla bloqueada y traen el botón
+  "Detener alarma".
+
+## Usarla en un viaje
+
+1. Sube el **volumen multimedia** (el de música; el interruptor de silencio no afecta).
+2. Crea la alarma: mantén pulsado el mapa sobre tu parada o búscala por nombre. Un radio de
+   500 m a 1 km va bien en bus.
+3. Bloquea el iPhone y duerme. **No cierres la app desde el selector de apps.** El indicador
+   azul de ubicación es normal.
+4. Cuando suene, toca **Detener alarma** en la app o en la notificación.
+
+Si no sonó, comprueba que no cerraste la app, que la ubicación está en "Siempre" y precisa, que
+el volumen multimedia está alto y que las notificaciones están permitidas. Puedes probar el
+sonido en Ajustes → *Probar sonido de alarma*.
 
 ## Cómo funciona por dentro
 
@@ -54,6 +70,7 @@ Despiertame/
 ├── Views/          Home, editor de alarma, búsqueda, favoritos, ajustes, pantalla de alarma
 └── Resources/      Assets (icono), Sounds (alarm.wav, silence.wav)
 DespiertameTests/   Pruebas unitarias (XCTest) de la lógica de disparo, persistencia y formato
+DespiertameUITests/ Recorrido automático por la app en modo demostración, con capturas
 ```
 
 Flujo de una alarma encendida:
@@ -77,29 +94,30 @@ El proyecto Xcode no se versiona: se genera con [XcodeGen](https://github.com/yo
 a partir de `project.yml`.
 
 ```bash
-# En un Mac (opcional; en CI se hace automáticamente)
 brew install xcodegen
 xcodegen generate
 open Despiertame.xcodeproj
 
 # Regenerar sonidos e icono (solo Python 3, sin dependencias)
-python scripts/generate_assets.py
+python3 scripts/generate_assets.py
 ```
 
-CI (`.github/workflows/build.yml`), en cada push y pull request:
+Para ver la app en el simulador con datos de ejemplo y sin pedir permisos, arráncala con el
+argumento `--demo`; con `--demo --demo-ringing` abre directamente la alarma sonando. El esquema
+`DespiertameDemo` recorre la app en ese modo y guarda capturas de cada pantalla.
+
+CI (`.github/workflows/build.yml`), en cada push a `main` y en cada pull request:
 
 - **Pruebas unitarias** en simulador iPhone 17 (`xcodebuild test`).
-- **IPA sin firmar** (`xcodebuild build` con `CODE_SIGNING_ALLOWED=NO`), publicado como
-  artefacto y, en `main`, como release `build-N` marcada como *latest*.
+- **Recorrido por la app** con UI tests; las capturas quedan como artefacto de la ejecución.
 
 Ajustes relevantes: iOS 18.0 mínimo, Swift 5 con concurrencia mínima, solo iPhone, orientación
 vertical, `UIBackgroundModes = location + audio`.
 
 ## Limitaciones conocidas
 
-- **Firma de 7 días** con Apple ID gratuito (limitación de Apple, no de la app). AltStore la
-  renueva solo si el PC con AltServer está encendido y en la misma Wi‑Fi; SideStore puede
-  renovarla sin PC.
+- **Firma de 7 días** con Apple ID gratuito (limitación de Apple, no de la app). Cuando caduca,
+  vuelve a instalarla desde Xcode; tus alarmas y favoritos se conservan.
 - **No cierres la app** desde el selector de apps con alarmas encendidas: iOS detiene la
   vigilancia. Bloquear la pantalla o usar otras apps es seguro. Con el permiso "Siempre", el
   geovallado puede relanzarla al llegar, pero en ese caso solo llegará la notificación
