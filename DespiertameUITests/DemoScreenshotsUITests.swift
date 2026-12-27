@@ -89,4 +89,21 @@ final class DemoScreenshotsUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Despiértame"].waitForExistence(timeout: 10))
         snap(app, "08-inicio-tras-detener", settle: 4)
     }
+
+    /// La alarma salta con hojas abiertas: debe verse encima y, al detenerla, volver a lo que había.
+    func test03_AlarmaConHojaAbierta() {
+        // Margen amplio: en CI, abrir las dos hojas puede tardar unos 15 segundos.
+        let app = launch(["--demo", "--demo-ringing-in=40"])
+        XCTAssertTrue(app.navigationBars["Despiértame"].waitForExistence(timeout: 20))
+        XCTAssertTrue(tapIfPossible(app.buttons["Nueva alarma"].firstMatch))
+        XCTAssertTrue(app.navigationBars["Nueva alarma"].waitForExistence(timeout: 5))
+        XCTAssertTrue(tapIfPossible(app.buttons["Buscar dirección o lugar"]))
+        XCTAssertTrue(app.navigationBars["Buscar destino"].waitForExistence(timeout: 5))
+
+        XCTAssertTrue(app.staticTexts["¡Despierta!"].waitForExistence(timeout: 60))
+        snap(app, "09-alarma-sobre-hoja", settle: 2)
+        XCTAssertTrue(tapIfPossible(app.buttons["Detener alarma"]))
+        XCTAssertTrue(waitToDisappear(app.staticTexts["¡Despierta!"], timeout: 5))
+        XCTAssertTrue(app.navigationBars["Buscar destino"].isHittable)
+    }
 }

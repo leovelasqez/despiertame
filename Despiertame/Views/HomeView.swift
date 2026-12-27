@@ -221,6 +221,9 @@ struct AlarmRow: View {
             }
             return "Vigilando · esperando GPS"
         case .inactive:
+            if let missedAt = alarm.missedAt {
+                return "Apagada · sonó \(AlarmTimeFormat.since(missedAt))"
+            }
             return "Apagada"
         }
     }

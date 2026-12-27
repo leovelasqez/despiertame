@@ -65,7 +65,8 @@ Despiertame/
 ├── App/            Punto de entrada SwiftUI + AppDelegate (relanzamiento por región, cierre)
 ├── Models/         Alarm, SavedPlace, valores por defecto
 ├── Core/           AlarmEvaluator (lógica pura de disparo), AlarmEngine (orquestación),
-│                   AlarmStore (persistencia JSON), DistanceFormat
+│                   AlarmStore (persistencia JSON), StoreRecovery (rescate de un archivo
+│                   dañado), GPSWatchdog (pérdida de señal), formatos de distancia y hora
 ├── Services/       LocationService, AlarmSoundPlayer, NotificationService, PlaceSearchService
 ├── Views/          Home, editor de alarma, búsqueda, favoritos, ajustes, pantalla de alarma
 └── Resources/      Assets (icono), Sounds (alarm.wav, silence.wav)
@@ -85,8 +86,14 @@ Flujo de una alarma encendida:
    metros antes que pasarse.
 3. Al entrar en el radio (o si iOS notifica la entrada en la región), la alarma pasa a
    `ringing`: audio en bucle a volumen máximo sin mezcla (pausa tu música), vibración,
-   notificación con acción "Detener" y pantalla roja a tamaño completo.
-4. Al detenerla, se apaga; si quedan otras alarmas encendidas, se vuelve al modo "viva".
+   notificación con acción "Detener" y pantalla roja a tamaño completo, en una ventana propia
+   por encima de cualquier hoja abierta. Si el audio no puede empezar (una llamada, por
+   ejemplo), se reintenta cada 3 segundos.
+4. Al detenerla, se apaga; si quedan otras alarmas encendidas, se vuelve al modo "viva". Si
+   nadie la detiene en 15 minutos se apaga sola, y queda un aviso con la hora a la que sonó.
+
+Si `store.json` no se puede leer entero, la app rescata cada elemento por separado, avisa y
+guarda el original como `store-danado-<fecha>.json` en la misma carpeta.
 
 ## Desarrollo
 
@@ -103,8 +110,10 @@ python3 scripts/generate_assets.py
 ```
 
 Para ver la app en el simulador con datos de ejemplo y sin pedir permisos, arráncala con el
-argumento `--demo`; con `--demo --demo-ringing` abre directamente la alarma sonando. El esquema
-`DespiertameDemo` recorre la app en ese modo y guarda capturas de cada pantalla.
+argumento `--demo`; con `--demo --demo-ringing` abre directamente la alarma sonando y con
+`--demo --demo-ringing-in=6` salta a los 6 segundos. Los datos de ejemplo van en un archivo
+temporal aparte: tus alarmas no se tocan. El esquema `DespiertameDemo` recorre la app en ese
+modo y guarda capturas de cada pantalla.
 
 CI (`.github/workflows/build.yml`), en cada push a `main` y en cada pull request:
 
@@ -123,7 +132,8 @@ vertical, `UIBackgroundModes = location + audio`.
   geovallado puede relanzarla al llegar, pero en ese caso solo llegará la notificación
   (iOS no permite arrancar audio desde una app cerrada).
 - **Sin señal GPS** (túneles, bus con vidrios muy tintados en el fondo) la alarma puede
-  retrasarse; la app te avisa a los 2 minutos sin ubicación.
+  retrasarse; la app te avisa a los 2 minutos sin ubicación. Si solo estás parado no avisa:
+  antes pide una posición a iOS para comprobar que hay señal.
 - No usa *Critical Alerts* (requiere un permiso especial de Apple): por eso el sonido va por
   la sesión de audio y no por la notificación. Usa el volumen multimedia, no el de timbre.
 - El **modo Bajo consumo** de iOS puede reducir la frecuencia de ubicaciones.

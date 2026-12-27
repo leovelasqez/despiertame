@@ -3,21 +3,30 @@ import SwiftUI
 struct RootView: View {
     @Environment(AlarmEngine.self) private var engine
     @Environment(AlarmStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var ringingWindow = RingingWindow()
 
     var body: some View {
         HomeView()
-            .fullScreenCover(isPresented: ringingPresented) {
-                RingingView()
+            .onChange(of: store.hasRingingAlarms, initial: true) { _, isRinging in
+                ringingWindow.update(isRinging: isRinging, engine: engine)
+            }
+            .onChange(of: scenePhase) {
+                // Si saltó en segundo plano, puede que entonces aún no hubiera dónde mostrarla.
+                ringingWindow.update(isRinging: store.hasRingingAlarms, engine: engine)
+            }
+            .alert("Algunos datos estaban dañados", isPresented: recoveryPresented) {
+                Button("Entendido", role: .cancel) {}
+            } message: {
+                Text(store.recoveryMessage ?? "")
             }
     }
 
-    /// Se muestra a pantalla completa mientras haya alguna alarma sonando.
-    private var ringingPresented: Binding<Bool> {
+    private var recoveryPresented: Binding<Bool> {
         Binding(
-            get: { store.hasRingingAlarms },
-            set: { presented in
-                if !presented { engine.stopAllRinging() }
-            }
+            get: { store.recoveryMessage != nil },
+            set: { if !$0 { store.recoveryMessage = nil } }
         )
     }
 }

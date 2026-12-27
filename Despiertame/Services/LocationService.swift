@@ -12,7 +12,10 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     private(set) var authorizationStatus: CLAuthorizationStatus
     private(set) var accuracyAuthorization: CLAccuracyAuthorization
     private(set) var lastLocation: CLLocation?
+    /// Hora de la posición más reciente (la del GPS, no la de entrega).
     private(set) var lastFixDate: Date?
+    /// Desde cuándo se está pidiendo una posición suelta sin que llegue ninguna.
+    private(set) var fixRequestedAt: Date?
     private(set) var lastErrorMessage: String?
     private(set) var isUpdating = false
     private(set) var isBackgroundEnabled = false
@@ -25,10 +28,14 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     var onAuthorizationChange: ((CLAuthorizationStatus) -> Void)?
 
     private let manager: CLLocationManager
+    private let singleFix: SingleFixRequester
 
-    override init() {
-        let manager = CLLocationManager()
+    init(
+        manager: CLLocationManager = CLLocationManager(),
+        singleFixManager: CLLocationManager = CLLocationManager()
+    ) {
         self.manager = manager
+        singleFix = SingleFixRequester(manager: singleFixManager)
         authorizationStatus = manager.authorizationStatus
         accuracyAuthorization = manager.accuracyAuthorization
         super.init()
@@ -38,6 +45,11 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         manager.showsBackgroundLocationIndicator = true
         manager.desiredAccuracy = currentProfile.desiredAccuracy
         manager.distanceFilter = currentProfile.distanceFilter
+        singleFix.onLocation = { [weak self] location in
+            Task { @MainActor [weak self] in
+                self?.receive(location)
+            }
+        }
     }
 
     // MARK: - Permisos
@@ -77,6 +89,7 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         apply(profile: profile)
         if background != isBackgroundEnabled {
             manager.allowsBackgroundLocationUpdates = background
+            singleFix.manager.allowsBackgroundLocationUpdates = background
             isBackgroundEnabled = background
         }
         if !isUpdating {
@@ -89,8 +102,10 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         guard isUpdating else { return }
         manager.stopUpdatingLocation()
         manager.allowsBackgroundLocationUpdates = false
+        singleFix.manager.allowsBackgroundLocationUpdates = false
         isBackgroundEnabled = false
         isUpdating = false
+        fixRequestedAt = nil
     }
 
     func apply(profile: AccuracyProfile) {
@@ -98,6 +113,14 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         currentProfile = profile
         manager.desiredAccuracy = profile.desiredAccuracy
         manager.distanceFilter = profile.distanceFilter
+    }
+
+    /// Pide una posición aunque el usuario esté quieto. El servicio continuo no entrega nada
+    /// mientras la posición no cambia, ni siquiera sin filtro de distancia.
+    func requestFix(now: Date = Date()) {
+        guard isUpdating else { return }
+        if fixRequestedAt == nil { fixRequestedAt = now }
+        singleFix.manager.requestLocation()
     }
 
     // MARK: - Regiones de respaldo
@@ -109,22 +132,50 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     /// Sincroniza las regiones vigiladas con las alarmas armadas (máx. 20 en iOS).
     func syncMonitoredRegions(for alarms: [Alarm]) {
         guard LocationService.isRegionMonitoringAvailable else { return }
+        let changes = LocationService.regionChanges(
+            for: alarms,
+            monitored: manager.monitoredRegions,
+            maximumRadius: manager.maximumRegionMonitoringDistance
+        )
+        for region in changes.stop {
+            manager.stopMonitoring(for: region)
+        }
+        for region in changes.start {
+            manager.startMonitoring(for: region)
+        }
+    }
+
+    /// Qué regiones sobran y cuáles hay que registrar. Si una alarma cambió de destino o de
+    /// radio, su región se registra otra vez: con el mismo identificador, iOS sustituye la anterior.
+    static func regionChanges(
+        for alarms: [Alarm],
+        monitored: Set<CLRegion>,
+        maximumRadius: CLLocationDistance
+    ) -> (stop: [CLRegion], start: [CLCircularRegion]) {
         let wanted = alarms
             .filter { $0.isArmed }
             .prefix(AlarmDefaults.maxMonitoredRegions)
-        let wantedIDs = Set(wanted.map { $0.regionIdentifier })
+            .map { alarm in
+                let radius = min(max(alarm.radiusMeters, 100), maximumRadius)
+                let region = CLCircularRegion(center: alarm.coordinate, radius: radius, identifier: alarm.regionIdentifier)
+                region.notifyOnEntry = true
+                region.notifyOnExit = false
+                return region
+            }
+        let wantedIDs = Set(wanted.map { $0.identifier })
+        let current = Dictionary(monitored.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
+        return (
+            stop: monitored.filter { !wantedIDs.contains($0.identifier) },
+            start: wanted.filter { !covers($0, current[$0.identifier]) }
+        )
+    }
 
-        for region in manager.monitoredRegions where !wantedIDs.contains(region.identifier) {
-            manager.stopMonitoring(for: region)
-        }
-        let existingIDs = Set(manager.monitoredRegions.map { $0.identifier })
-        for alarm in wanted where !existingIDs.contains(alarm.regionIdentifier) {
-            let radius = min(max(alarm.radiusMeters, 100), manager.maximumRegionMonitoringDistance)
-            let region = CLCircularRegion(center: alarm.coordinate, radius: radius, identifier: alarm.regionIdentifier)
-            region.notifyOnEntry = true
-            region.notifyOnExit = false
-            manager.startMonitoring(for: region)
-        }
+    /// Si la región ya vigilada es la misma que se quiere (con un metro de tolerancia).
+    private static func covers(_ wanted: CLCircularRegion, _ monitored: CLRegion?) -> Bool {
+        guard let monitored = monitored as? CLCircularRegion else { return false }
+        let wantedCenter = CLLocation(latitude: wanted.center.latitude, longitude: wanted.center.longitude)
+        let monitoredCenter = CLLocation(latitude: monitored.center.latitude, longitude: monitored.center.longitude)
+        return wantedCenter.distance(from: monitoredCenter) < 1 && abs(wanted.radius - monitored.radius) < 1
     }
 
     func stopMonitoringAllRegions() {
@@ -148,11 +199,19 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let latest = locations.last else { return }
         Task { @MainActor in
-            self.lastErrorMessage = nil
-            self.lastLocation = latest
-            self.lastFixDate = Date()
-            self.onLocation?(latest)
+            self.receive(latest)
         }
+    }
+
+    private func receive(_ location: CLLocation) {
+        lastErrorMessage = nil
+        lastLocation = location
+        // iOS puede volver a entregar una posición antigua: no cuenta como señal nueva.
+        if location.timestamp > lastFixDate ?? .distantPast {
+            lastFixDate = location.timestamp
+            fixRequestedAt = nil
+        }
+        onLocation?(location)
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
@@ -179,5 +238,28 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         Task { @MainActor in
             self.lastErrorMessage = message
         }
+    }
+}
+
+/// Pide posiciones sueltas con un gestor aparte: hacerlo con el que vigila el trayecto
+/// interferiría con sus actualizaciones continuas.
+private final class SingleFixRequester: NSObject, CLLocationManagerDelegate {
+    let manager: CLLocationManager
+    var onLocation: ((CLLocation) -> Void)?
+
+    init(manager: CLLocationManager) {
+        self.manager = manager
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let latest = locations.last else { return }
+        onLocation?(latest)
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        // Sin respuesta: GPSWatchdog volverá a pedirla y, si sigue sin llegar, avisará.
     }
 }
