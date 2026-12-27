@@ -10,11 +10,16 @@ final class AlarmStore {
     private(set) var alarms: [Alarm] = []
     private(set) var favorites: [SavedPlace] = []
     private(set) var history: [SavedPlace] = []
+    /// Aviso para el usuario si el archivo guardado estaba dañado y hubo que rescatarlo.
+    var recoveryMessage: String?
 
     static let maxHistoryItems = 20
 
     private let fileURL: URL
     private var saveTask: Task<Void, Never>?
+    /// El archivo existe pero aún no se puede leer (iPhone recién reiniciado y sin desbloquear).
+    /// Mientras tanto no se guarda nada, para no sustituirlo por un almacén vacío.
+    private(set) var isLoadPending = false
 
     private struct Snapshot: Codable {
         var alarms: [Alarm]
@@ -64,12 +69,20 @@ final class AlarmStore {
         case .armed:
             alarms[index].preAlertFired = false
             alarms[index].triggeredAt = nil
+            alarms[index].missedAt = nil
         case .ringing:
             alarms[index].triggeredAt = Date()
         case .inactive:
             alarms[index].triggeredAt = nil
         }
         scheduleSave()
+    }
+
+    /// Apaga una alarma que nadie detuvo y deja anotado cuándo sonó.
+    func markMissed(id: UUID) {
+        guard let index = alarms.firstIndex(where: { $0.id == id }) else { return }
+        alarms[index].missedAt = alarms[index].triggeredAt
+        setStatus(.inactive, for: id)
     }
 
     func markPreAlertFired(id: UUID) {
@@ -128,7 +141,7 @@ final class AlarmStore {
 
     // MARK: - Persistencia
 
-    private static func defaultFileURL() -> URL {
+    static func defaultFileURL() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let dir = base.appendingPathComponent("Despiertame", isDirectory: true)
@@ -137,13 +150,65 @@ final class AlarmStore {
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: fileURL) else { return }
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch {
+            isLoadPending = FileManager.default.fileExists(atPath: fileURL.path)
+            return
+        }
+        isLoadPending = false
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let snapshot = try? decoder.decode(Snapshot.self, from: data) else { return }
-        alarms = snapshot.alarms
-        favorites = snapshot.favorites
-        history = snapshot.history
+        if let snapshot = try? decoder.decode(Snapshot.self, from: data) {
+            alarms = snapshot.alarms
+            favorites = snapshot.favorites
+            history = snapshot.history
+        } else {
+            recover(from: data)
+        }
+    }
+
+    /// Vuelve a intentar la lectura si al arrancar no fue posible. Con la app ya en pantalla
+    /// (`isUnlocked`) no hay nada más que esperar: si sigue sin poder leerse, se aparta el
+    /// archivo para poder volver a guardar.
+    func reloadIfPending(isUnlocked: Bool = false) {
+        guard isLoadPending else { return }
+        load()
+        if isLoadPending, isUnlocked {
+            try? FileManager.default.moveItem(at: fileURL, to: damagedCopyURL())
+            isLoadPending = false
+            recoveryMessage = "No se han podido leer tus alarmas y favoritos. El archivo original se conserva aparte."
+        }
+    }
+
+    /// Archivo dañado: guarda una copia intacta y se queda con todo lo que se pueda rescatar.
+    private func recover(from data: Data) {
+        try? data.write(to: damagedCopyURL(), options: [.atomic])
+        let result = StoreRecovery.recover(from: data)
+        alarms = result.alarms
+        favorites = result.favorites
+        history = result.history
+        var message = result.alarms.count == 1
+            ? "Se ha recuperado 1 alarma. "
+            : "Se han recuperado \(result.alarms.count) alarmas. "
+        if result.lostItems > 0 {
+            message += result.lostItems == 1
+                ? "Un elemento no se ha podido leer. "
+                : "\(result.lostItems) elementos no se han podido leer. "
+        }
+        recoveryMessage = message + "Comprueba que las alarmas que necesitas estén encendidas."
+        saveNow()
+    }
+
+    private func damagedCopyURL() -> URL {
+        let stamp = Date().formatted(.verbatim(
+            "\(year: .defaultDigits)\(month: .twoDigits)\(day: .twoDigits)-\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)",
+            timeZone: .current,
+            calendar: Calendar(identifier: .gregorian)
+        ))
+        let name = fileURL.deletingPathExtension().lastPathComponent
+        return fileURL.deletingLastPathComponent().appendingPathComponent("\(name)-danado-\(stamp).json")
     }
 
     private func scheduleSave() {
@@ -159,6 +224,7 @@ final class AlarmStore {
     func saveNow() {
         saveTask?.cancel()
         saveTask = nil
+        guard !isLoadPending else { return }
         let snapshot = Snapshot(alarms: alarms, favorites: favorites, history: history)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601

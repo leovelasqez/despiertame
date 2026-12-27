@@ -7,8 +7,6 @@ struct SettingsView: View {
     @Environment(AlarmStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
-    @State private var isTestingSound = false
-
     var body: some View {
         NavigationStack {
             List {
@@ -42,11 +40,11 @@ struct SettingsView: View {
 
                 Section {
                     Button {
-                        testSound()
+                        engine.testSound()
                     } label: {
-                        Label(isTestingSound ? "Sonando…" : "Probar sonido de alarma (3 s)", systemImage: "speaker.wave.3")
+                        Label(engine.sound.mode == .test ? "Sonando…" : "Probar sonido de alarma (3 s)", systemImage: "speaker.wave.3")
                     }
-                    .disabled(isTestingSound || store.hasRingingAlarms)
+                    .disabled(engine.sound.mode == .test || store.hasRingingAlarms)
                     if engine.sound.isVolumeLow {
                         Label("El volumen del iPhone está bajo.", systemImage: "speaker.wave.1")
                             .font(.footnote)
@@ -162,18 +160,5 @@ struct SettingsView: View {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         return "\(version) (\(build))"
-    }
-
-    // MARK: - Acciones
-
-    private func testSound() {
-        guard !store.hasRingingAlarms else { return }
-        isTestingSound = true
-        engine.sound.startAlarm()
-        Task {
-            try? await Task.sleep(for: .seconds(3))
-            engine.sound.stopAlarm(resumeKeepAlive: store.hasOnAlarms)
-            isTestingSound = false
-        }
     }
 }

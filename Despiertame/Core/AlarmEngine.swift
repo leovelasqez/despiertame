@@ -20,20 +20,24 @@ final class AlarmEngine {
     /// Alarma que la interfaz debe destacar (por ejemplo, al abrir desde una notificación).
     var highlightedAlarmID: UUID?
 
-    /// Sin ubicación durante este tiempo con alarmas encendidas → aviso de GPS perdido.
-    static let gpsLostThreshold: TimeInterval = 120
     /// Cada cuánto se reenvía la notificación mientras la alarma suena (vibra en pantalla bloqueada).
     static let ringingRenotifyInterval: TimeInterval = 45
 
     private var watchdogTimer: Timer?
     private var ringingTimer: Timer?
+    private var soundTest: Task<Void, Never>?
     private var isAppActive = false
 
-    init() {
-        let store = AlarmStore()
-        let location = LocationService()
-        let sound = AlarmSoundPlayer()
-        let notifications = NotificationService()
+    init(
+        store: AlarmStore? = nil,
+        location: LocationService? = nil,
+        sound: AlarmSoundPlayer? = nil,
+        notifications: NotificationService? = nil
+    ) {
+        let store = store ?? (DemoMode.isEnabled ? DemoMode.makeStore() : AlarmStore())
+        let location = location ?? LocationService()
+        let sound = sound ?? AlarmSoundPlayer()
+        let notifications = notifications ?? NotificationService()
         self.store = store
         self.location = location
         self.sound = sound
@@ -65,6 +69,7 @@ final class AlarmEngine {
         if let last = location.lastLocation {
             currentLocation = last
         }
+        silenceExpiredAlarms()
         refreshMonitoring()
     }
 
@@ -73,6 +78,8 @@ final class AlarmEngine {
         if active {
             notifications.refreshStatus()
             sound.refreshVolume()
+            store.reloadIfPending(isUnlocked: true)
+            silenceExpiredAlarms()
             if highlightedAlarmID == nil, let ringing = store.ringingAlarms.first {
                 highlightedAlarmID = ringing.id
             }
@@ -82,6 +89,7 @@ final class AlarmEngine {
 
     /// iOS va a cerrar la app. Si había alarmas encendidas, avisar al usuario.
     func handleWillTerminate() {
+        guard !DemoMode.isEnabled else { return }
         let count = store.onAlarms.count
         if count > 0 {
             notifications.sendTerminatedWarning(alarmCount: count)
@@ -98,6 +106,7 @@ final class AlarmEngine {
             alarm.status = .armed
             alarm.preAlertFired = false
             alarm.triggeredAt = nil
+            alarm.missedAt = nil
         } else if alarm.status == .ringing {
             alarm.status = .inactive
         }
@@ -112,6 +121,7 @@ final class AlarmEngine {
             radiusMeters: alarm.radiusMeters
         ))
         if armNow {
+            notifications.clearMissed(for: alarm.id)
             ensurePermissions()
         }
         refreshMonitoring()
@@ -121,6 +131,7 @@ final class AlarmEngine {
         guard alarm.status != .armed else { return }
         store.setStatus(.armed, for: alarm.id)
         notifications.clearNotifications(for: alarm.id)
+        notifications.clearMissed(for: alarm.id)
         ensurePermissions()
         refreshMonitoring()
     }
@@ -153,9 +164,22 @@ final class AlarmEngine {
 
     func delete(_ alarm: Alarm) {
         notifications.clearNotifications(for: alarm.id)
+        notifications.clearMissed(for: alarm.id)
         store.remove(id: alarm.id)
         if highlightedAlarmID == alarm.id { highlightedAlarmID = nil }
         refreshMonitoring()
+    }
+
+    /// Hace sonar el tono unos segundos. Si mientras tanto salta una alarma, sigue sonando.
+    func testSound(for duration: Duration = .seconds(3)) {
+        guard !store.hasRingingAlarms else { return }
+        soundTest?.cancel()
+        sound.startTest()
+        soundTest = Task {
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            sound.stopTest(resumeKeepAlive: store.hasOnAlarms)
+        }
     }
 
     /// Distancia actual a una alarma, si se conoce la ubicación.
@@ -210,9 +234,9 @@ final class AlarmEngine {
 
     // MARK: - Entrada de ubicación
 
-    private func handleLocation(_ loc: CLLocation) {
+    func handleLocation(_ loc: CLLocation) {
         currentLocation = loc
-        if gpsSignalLost {
+        if gpsSignalLost, Date().timeIntervalSince(loc.timestamp) <= AlarmEvaluator.maxLocationAge {
             gpsSignalLost = false
             notifications.clearGPSLost()
         }
@@ -234,6 +258,7 @@ final class AlarmEngine {
     }
 
     private func handleRegionEntered(_ identifier: String) {
+        store.reloadIfPending()
         guard let alarmID = Alarm.alarmID(fromRegionIdentifier: identifier) else { return }
         var distance: CLLocationDistance?
         if let currentLocation, let alarm = store.alarm(id: alarmID) {
@@ -280,7 +305,9 @@ final class AlarmEngine {
             monitoringStartedAt = nil
             location.stopUpdating()
         }
-        location.syncMonitoredRegions(for: alarms)
+        if !store.isLoadPending {
+            location.syncMonitoredRegions(for: alarms)
+        }
 
         // Audio.
         if hasRinging {
@@ -291,7 +318,7 @@ final class AlarmEngine {
             } else {
                 sound.startKeepAlive()
             }
-        } else {
+        } else if sound.mode != .test {
             sound.stopAll()
         }
 
@@ -313,7 +340,7 @@ final class AlarmEngine {
 
     private func startWatchdog() {
         guard watchdogTimer == nil else { return }
-        watchdogTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+        watchdogTimer = Timer.scheduledTimer(withTimeInterval: GPSWatchdog.interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.watchdogTick()
             }
@@ -325,13 +352,27 @@ final class AlarmEngine {
         watchdogTimer = nil
     }
 
-    private func watchdogTick() {
+    func watchdogTick(now: Date = Date()) {
         guard store.hasOnAlarms else { return }
-        let reference = location.lastFixDate ?? monitoringStartedAt ?? Date()
-        let elapsed = Date().timeIntervalSince(reference)
-        if elapsed >= AlarmEngine.gpsLostThreshold, !gpsSignalLost {
+        // El silencio en bucle también puede haberse cortado o no haber podido arrancar.
+        if sound.mode == .idle {
+            sound.startKeepAlive()
+        } else {
+            sound.ensurePlaying()
+        }
+
+        // La última posición puede ser de antes de encender la alarma.
+        let lastFix = max(location.lastFixDate ?? .distantPast, monitoringStartedAt ?? .distantPast)
+        switch GPSWatchdog.action(lastFix: lastFix, requestedAt: location.fixRequestedAt, now: now) {
+        case .none:
+            break
+        case .requestFix:
+            location.requestFix(now: now)
+        case .signalLost:
+            location.requestFix(now: now)
+            guard !gpsSignalLost else { return }
             gpsSignalLost = true
-            notifications.sendGPSLost(secondsSinceLastFix: elapsed)
+            notifications.sendGPSLost(secondsSinceLastFix: now.timeIntervalSince(lastFix))
         }
     }
 
@@ -352,16 +393,27 @@ final class AlarmEngine {
         ringingTimer = nil
     }
 
-    private func ringingTick() {
-        let now = Date()
-        for alarm in store.ringingAlarms {
-            let started = alarm.triggeredAt ?? now
-            if now.timeIntervalSince(started) >= AlarmDefaults.maxRingingDuration {
-                // Apagado automático para no agotar la batería si nadie la detiene.
-                disarm(alarm)
-            } else {
-                notifications.sendAlarm(for: alarm, distance: distance(to: alarm))
-            }
+    func ringingTick(now: Date = Date()) {
+        if silenceExpiredAlarms(now: now) {
+            refreshMonitoring()
         }
+        for alarm in store.ringingAlarms {
+            notifications.sendAlarm(for: alarm, distance: distance(to: alarm))
+        }
+    }
+
+    /// Apaga las alarmas que llevan sonando demasiado, para no agotar la batería, y deja
+    /// constancia de que sonaron. También cubre las que se quedaron "sonando" porque la app
+    /// murió: al volver a abrirla horas después ya no tienen sentido.
+    @discardableResult
+    private func silenceExpiredAlarms(now: Date = Date()) -> Bool {
+        let expired = store.ringingAlarms.filter { $0.hasRungTooLong(now: now) }
+        for alarm in expired {
+            store.markMissed(id: alarm.id)
+            notifications.clearNotifications(for: alarm.id)
+            notifications.sendMissed(for: alarm)
+            if highlightedAlarmID == alarm.id { highlightedAlarmID = nil }
+        }
+        return !expired.isEmpty
     }
 }

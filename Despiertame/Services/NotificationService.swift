@@ -24,9 +24,12 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     var onOpenAlarm: ((UUID) -> Void)?
 
     private let center = UNUserNotificationCenter.current()
+    /// Entrega de notificaciones; las pruebas la sustituyen para ver qué se envía.
+    private let deliver: (UNNotificationRequest) -> Void
     private var alarmSequence = 0
 
-    override init() {
+    init(deliver: @escaping (UNNotificationRequest) -> Void = { UNUserNotificationCenter.current().add($0) }) {
+        self.deliver = deliver
         super.init()
         center.delegate = self
         registerCategories()
@@ -90,9 +93,9 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = "¡Despierta! Llegando a \(alarm.name)"
         if let distance {
-            content.body = "Estás a \(DistanceFormat.string(distance)) de tu destino. Toca para detener la alarma."
+            content.body = "Estás a \(DistanceFormat.string(distance)) de tu destino. Toca para abrir la alarma y detenerla."
         } else {
-            content.body = "Has llegado a la zona de tu destino. Toca para detener la alarma."
+            content.body = "Has llegado a la zona de tu destino. Toca para abrir la alarma y detenerla."
         }
         content.sound = UNNotificationSound(named: UNNotificationSoundName("alarm.wav"))
         content.categoryIdentifier = CategoryID.alarm
@@ -104,7 +107,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             content: content,
             trigger: nil
         )
-        center.add(request)
+        deliver(request)
     }
 
     func sendPreAlert(for alarm: Alarm, distance: Double) {
@@ -121,7 +124,25 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             content: content,
             trigger: nil
         )
-        center.add(request)
+        deliver(request)
+    }
+
+    /// La alarma sonó y nadie la detuvo: se apagó sola o la app dejó de funcionar mientras sonaba.
+    func sendMissed(for alarm: Alarm) {
+        let content = UNMutableNotificationContent()
+        content.title = "Nadie detuvo la alarma de \(alarm.name)"
+        let time = alarm.triggeredAt.map { " " + AlarmTimeFormat.since($0) } ?? ""
+        content.body = "Sonó\(time) y ya está apagada. Comprueba si te has pasado tu destino."
+        content.sound = .default
+        content.categoryIdentifier = CategoryID.system
+        content.threadIdentifier = alarm.id.uuidString
+        content.interruptionLevel = .timeSensitive
+        let request = UNNotificationRequest(identifier: "missed-\(alarm.id.uuidString)", content: content, trigger: nil)
+        deliver(request)
+    }
+
+    func clearMissed(for alarmID: UUID) {
+        center.removeDeliveredNotifications(withIdentifiers: ["missed-\(alarmID.uuidString)"])
     }
 
     func sendGPSLost(secondsSinceLastFix: TimeInterval) {
@@ -135,7 +156,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         content.categoryIdentifier = CategoryID.system
         content.interruptionLevel = .timeSensitive
         let request = UNNotificationRequest(identifier: "gps-lost", content: content, trigger: nil)
-        center.add(request)
+        deliver(request)
     }
 
     func clearGPSLost() {
@@ -153,15 +174,16 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         content.categoryIdentifier = CategoryID.system
         content.interruptionLevel = .timeSensitive
         let request = UNNotificationRequest(identifier: "app-terminated", content: content, trigger: nil)
-        center.add(request)
+        deliver(request)
     }
 
+    /// Retira los avisos de una alarma mientras vigila o suena. El de "nadie la detuvo" se queda.
     func clearNotifications(for alarmID: UUID) {
         let idString = alarmID.uuidString
         center.getDeliveredNotifications { delivered in
             let ids = delivered
                 .map { $0.request.identifier }
-                .filter { $0.contains(idString) }
+                .filter { $0.hasPrefix("alarm-\(idString)") || $0 == "prealert-\(idString)" }
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
         }
         center.removePendingNotificationRequests(withIdentifiers: ["prealert-\(idString)"])

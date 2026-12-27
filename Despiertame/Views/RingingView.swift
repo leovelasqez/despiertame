@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Pantalla completa mientras suena la alarma. Solo se cierra al detenerla.
+/// Pantalla completa mientras suena la alarma (en `RingingWindow`). Solo se cierra al detenerla.
 struct RingingView: View {
     @Environment(AlarmEngine.self) private var engine
     @Environment(AlarmStore.self) private var store
@@ -26,7 +26,6 @@ struct RingingView: View {
             )
             .ignoresSafeArea()
         }
-        .interactiveDismissDisabled()
         .statusBarHidden(true)
     }
 

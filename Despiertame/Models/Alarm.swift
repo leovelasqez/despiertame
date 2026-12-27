@@ -28,6 +28,8 @@ struct Alarm: Identifiable, Codable, Equatable, Hashable {
     var createdAt: Date
     /// Momento en que la alarma empezó a sonar (si aplica).
     var triggeredAt: Date?
+    /// Cuándo sonó la última vez si se apagó sola, sin que nadie la detuviera.
+    var missedAt: Date?
 
     init(
         id: UUID = UUID(),
@@ -39,7 +41,8 @@ struct Alarm: Identifiable, Codable, Equatable, Hashable {
         status: AlarmStatus = .inactive,
         preAlertFired: Bool = false,
         createdAt: Date = Date(),
-        triggeredAt: Date? = nil
+        triggeredAt: Date? = nil,
+        missedAt: Date? = nil
     ) {
         self.id = id
         self.name = name
@@ -52,6 +55,7 @@ struct Alarm: Identifiable, Codable, Equatable, Hashable {
         self.preAlertFired = preAlertFired
         self.createdAt = createdAt
         self.triggeredAt = triggeredAt
+        self.missedAt = missedAt
     }
 
     var coordinate: CLLocationCoordinate2D {
@@ -70,6 +74,14 @@ struct Alarm: Identifiable, Codable, Equatable, Hashable {
     var isRinging: Bool { status == .ringing }
     /// Encendida en cualquiera de sus formas (vigilando o sonando).
     var isOn: Bool { status == .armed || status == .ringing }
+
+    /// Si lleva sonando más de lo permitido. Sin hora de inicio no se puede saber cuánto
+    /// lleva, así que se da por caducada en vez de sonar sin límite.
+    func hasRungTooLong(now: Date = Date()) -> Bool {
+        guard isRinging else { return false }
+        guard let triggeredAt else { return true }
+        return now.timeIntervalSince(triggeredAt) >= AlarmDefaults.maxRingingDuration
+    }
 
     /// Distancia en metros desde una ubicación hasta el centro del destino.
     func distance(from location: CLLocation) -> CLLocationDistance {
